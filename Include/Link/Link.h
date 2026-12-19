@@ -168,8 +168,11 @@ struct Confirming;
 struct Searching;
 /** @brief The nodes of the machine, in the order of Link::State. Stable first: a new Link starts there. */
 using Node = std::variant<Stable, SwitchPending, Confirming, Searching>;
-/** @brief What a node's On() returns: the node to move to, or nothing to stay. */
-using Next = std::optional<Node>;
+/** @brief What the On() handlers of this machine return: nothing to stay, or the node named to move to. */
+using ToSwitchPending = bricks::StateMachine::To<Node, SwitchPending>;
+using ToConfirming = bricks::StateMachine::To<Node, Confirming>;
+using ToStable = bricks::StateMachine::To<Node, Stable>;
+using ToStableOrSearching = bricks::StateMachine::To<Node, Stable, Searching>;
 
 /**
  * @brief Start a search.
@@ -180,15 +183,15 @@ using Next = std::optional<Node>;
  *
  * @return Searching over the candidates, or Stable when there are fewer than two (nowhere else to look).
  */
-Node SearchFrom(uint32_t NowMs, const Context& C);
+ToStableOrSearching SearchFrom(uint32_t NowMs, const Context& C);
 
 /** @brief On a channel, nothing in progress. Heard needs no handling here. */
 struct Stable
 {
     /** @brief To SwitchPending, unless already on that channel (then the switch is refused). */
-    Next On(const SwitchTo& E, Context& C);
+    ToSwitchPending On(const SwitchTo& E, Context& C);
     /** @brief The peer went quiet: search (SearchFrom()). */
-    Next On(const Lost& E, Context& C);
+    ToStableOrSearching On(const Lost& E, Context& C);
 };
 
 /** @brief Change agreed, waiting for the transmitter to drain before retuning. A second SwitchTo is refused. */
@@ -197,7 +200,7 @@ struct SwitchPending
     ChannelNumber Target; ///< Where to retune.
 
     /** @brief Once CanRetune: remember the channel as Previous, retune, probe, and go to Confirming. */
-    Next On(const Check& E, Context& C);
+    ToConfirming On(const Check& E, Context& C);
 };
 
 /** @brief Retuned, waiting to hear the peer on the new channel. */
@@ -206,11 +209,11 @@ struct Confirming
     uint32_t SinceMs; ///< When it retuned.
 
     /** @brief A new change replaces this one: to SwitchPending. */
-    Next On(const SwitchTo& E, Context& C);
+    ToSwitchPending On(const SwitchTo& E, Context& C);
     /** @brief The peer is here: settled (ChannelSettled, Probe), to Stable. */
-    Next On(const Heard& E, Context& C);
+    ToStable On(const Heard& E, Context& C);
     /** @brief After LinkConfig::ConfirmTimeoutMs without the peer: search (SearchFrom()). */
-    Next On(const Check& E, Context& C);
+    ToStableOrSearching On(const Check& E, Context& C);
 };
 
 /** @brief Peer not found, cycling through the candidate channels until it is heard. */
@@ -222,11 +225,11 @@ struct Searching
     uint32_t SinceMs = 0;                                   ///< When it got there.
 
     /** @brief A change agreed meanwhile replaces the search: to SwitchPending. */
-    Next On(const SwitchTo& E, Context& C);
+    ToSwitchPending On(const SwitchTo& E, Context& C);
     /** @brief The peer is here: settled (ChannelSettled, Probe), to Stable. */
-    Next On(const Heard& E, Context& C);
-    /** @brief Once CanRetune and Context::DwellMs() are over: retune to the next candidate and probe. */
-    Next On(const Check& E, Context& C);
+    ToStable On(const Heard& E, Context& C);
+    /** @brief Once CanRetune and Context::DwellMs() are over: retune to the next candidate and probe. Stays searching. */
+    void On(const Check& E, Context& C);
 };
 } // namespace link
 

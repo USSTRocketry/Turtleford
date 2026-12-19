@@ -10,17 +10,17 @@ namespace ra::turtleford
 {
 namespace request
 {
-Next OnItsWay::On(const Answer&, Context&)
+ToAnswered OnItsWay::On(const Answer&, Context&)
 {
     return Answered {};
 }
 
-Next RetryOwed::On(const Accepted& E, Context&)
+ToOnItsWay RetryOwed::On(const Accepted& E, Context&)
 {
     return OnItsWay {.Id = E.Id};
 }
 
-Next Answered::On(const Settled& E, Context& C)
+ToRetryOwedOrIdle Answered::On(const Settled& E, Context& C)
 {
     if (E.Here != C.Wanted && C.RetriesLeft > 0)
     {

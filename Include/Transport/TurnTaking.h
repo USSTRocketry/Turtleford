@@ -56,9 +56,12 @@ struct TurnTakingConfig
  *
  * The sub namespaces talk, guard and peer each hold the nodes of one machine. A node is a struct
  * whose On() overloads handle the events it reacts to; an event it has no On() for is ignored.
+ * Every On() takes the event (E) and the shared Context (C), and returns one of its machine's To
+ * aliases: nothing to stay, or one of the nodes the alias names to move to.
  */
 namespace turn
 {
+
 /** @brief Event: time has moved on. Sent to all three machines by TurnTaking::Advance(). */
 struct Tick
 {
@@ -93,12 +96,10 @@ struct Free;
 struct WindowPending;
 struct Listening;
 /** @brief The nodes of the Talk machine. Free first: TurnTaking starts there. */
-using Node  = std::variant<Free, WindowPending, Listening>;
-/**
- * @brief What an On() of this machine returns: the node to move to, or nothing to stay.
- * Every On() takes the event (E) and the shared Context (C).
- */
-using Next  = std::optional<Node>;
+using Node = std::variant<Free, WindowPending, Listening>;
+/** @brief What the On() handlers of this machine return: nothing to stay, or the node named to move to. */
+using ToListening = bricks::StateMachine::To<Node, Listening>;
+using ToFree = bricks::StateMachine::To<Node, Free>;
 
 /** @brief Nothing outstanding: we may transmit as far as this machine is concerned. */
 struct Free {};
@@ -106,16 +107,16 @@ struct Free {};
 struct WindowPending
 {
     /** @brief To Listening, with the window ending a jittered Config.ListenMs from now. */
-    Next On(const Tick& E, Context& C);
+    ToListening On(const Tick& E, Context& C);
 };
 /** @brief We said over and stay off the air so the peer can speak. */
 struct Listening
 {
     uint32_t UntilMs; ///< When the window ends.
     /** @brief To Free once UntilMs is reached. */
-    Next On(const Tick& E, Context& C);
+    ToFree On(const Tick& E, Context& C);
     /** @brief The peer has said what it had to say: to Free at once. */
-    Next On(const PeerOver& E, Context& C);
+    ToFree On(const PeerOver& E, Context& C);
 };
 } // namespace talk
 
@@ -125,12 +126,9 @@ namespace guard
 struct Clear;
 struct Guarding;
 /** @brief The nodes of the Guard machine. Clear first: TurnTaking starts there. */
-using Node  = std::variant<Clear, Guarding>;
-/**
- * @brief What an On() of this machine returns: the node to move to, or nothing to stay.
- * Every On() takes the event (E) and the shared Context (C).
- */
-using Next  = std::optional<Node>;
+using Node = std::variant<Clear, Guarding>;
+/** @brief What the On() handlers of this machine return: nothing to stay, or the node named to move to. */
+using ToClear = bricks::StateMachine::To<Node, Clear>;
 
 /** @brief No guard time running. */
 struct Clear {};
@@ -139,7 +137,7 @@ struct Guarding
 {
     uint32_t ReadyMs; ///< When we may send.
     /** @brief To Clear once ReadyMs is reached. */
-    Next On(const Tick& E, Context& C);
+    ToClear On(const Tick& E, Context& C);
 };
 } // namespace guard
 
@@ -151,27 +149,25 @@ struct Slot;
 struct Holding;
 struct GaveUp;
 /** @brief The nodes of the Peer machine. Free first: TurnTaking starts there. */
-using Node  = std::variant<Free, Slot, Holding, GaveUp>;
-/**
- * @brief What an On() of this machine returns: the node to move to, or nothing to stay.
- * Every On() takes the event (E) and the shared Context (C).
- */
-using Next  = std::optional<Node>;
+using Node = std::variant<Free, Slot, Holding, GaveUp>;
+/** @brief What the On() handlers of this machine return: nothing to stay, or the node named to move to. */
+using ToHolding = bricks::StateMachine::To<Node, Holding>;
+using ToFreeOrGaveUp = bricks::StateMachine::To<Node, Free, GaveUp>;
 
 /** @brief The peer is not holding us. */
 struct Free
 {
     /** @brief The peer has more to say: to Holding. */
-    Next On(const PeerMore& E, Context& C);
+    ToHolding On(const PeerMore& E, Context& C);
 };
 /** @brief It said over in the middle of a stream; the stream carries on at ResumeMs. */
 struct Slot
 {
     uint32_t ResumeMs; ///< When the stream is expected to go on.
     /** @brief To Holding once ResumeMs is reached. */
-    Next On(const Tick& E, Context& C);
+    ToHolding On(const Tick& E, Context& C);
     /** @brief The stream went on early: to Holding. */
-    Next On(const PeerMore& E, Context& C);
+    ToHolding On(const PeerMore& E, Context& C);
 };
 /** @brief It has more to say: start nothing. More of the same changes nothing. */
 struct Holding
@@ -181,7 +177,7 @@ struct Holding
      * @brief To Free when nothing has been heard from the peer for TurnTakingConfig::QuietMs,
      * or to GaveUp after holding for 2 x TurnTakingConfig::ListenEveryMs.
      */
-    Next On(const Tick& E, Context& C);
+    ToFreeOrGaveUp On(const Tick& E, Context& C);
 };
 /** @brief It held us for too long without an over. Only its next over ends this. */
 struct GaveUp {};
@@ -205,12 +201,11 @@ public:
     bool Enabled() const { return m_Ctx.Config.ListenEveryMs != 0; }
 
     /**
-     * @brief Move the timers to NowMs. Call before anything else at each poll.
+     * @brief Move the timers to NowMs. Call before anything else at each poll. Deadlines that passed
+     * one after the other are all dealt with in this one call.
      * @param NowMs Current time.
-     * @return False if a machine was still moving when it hit its step limit: a cycle among its
-     * nodes, which is a bug. For the tests; nothing else to do about it.
      */
-    bool Advance(uint32_t NowMs);
+    void Advance(uint32_t NowMs);
 
     /** @brief A message started now would go on air, as of the last Advance(). True when turn taking is off. */
     bool MayTransmit() const;

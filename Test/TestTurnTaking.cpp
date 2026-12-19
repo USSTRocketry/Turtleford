@@ -28,7 +28,7 @@ void PeerMessage(TurnTaking& T, uint32_t NowMs, bool Over, bool Bulk = false)
 TEST(TurnTakingRulesTest, FreeToTransmitAtStart)
 {
     TurnTaking T {Config()};
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -38,13 +38,13 @@ TEST(TurnTakingRulesTest, MarkedMessageOpensAWindowAtTheNextAdvanceThatEndsAtIts
     T.Sent(true);
     EXPECT_FALSE(T.MayTransmit());
 
-    EXPECT_TRUE(T.Advance(1000));
+    T.Advance(1000);
     EXPECT_FALSE(T.MayTransmit());
-    EXPECT_TRUE(T.Advance(1099));
+    T.Advance(1099);
     EXPECT_FALSE(T.MayTransmit());
 
     // The window is ListenMs plus less than a quarter more
-    EXPECT_TRUE(T.Advance(1125));
+    T.Advance(1125);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -52,7 +52,7 @@ TEST(TurnTakingRulesTest, UnmarkedMessageOpensNoWindow)
 {
     TurnTaking T {Config()};
     T.Sent(false);
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -62,7 +62,7 @@ TEST(TurnTakingRulesTest, ZeroListenMsOpensAndClosesTheWindowInOneAdvance)
     T.Sent(true);
 
     // WindowPending -> Listening -> Free
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -70,7 +70,7 @@ TEST(TurnTakingRulesTest, PeerOverEndsTheWindowAtOnce)
 {
     TurnTaking T {Config()};
     T.Sent(true);
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
 
     PeerMessage(T, 10, true);
     EXPECT_TRUE(T.MayTransmit());
@@ -82,7 +82,7 @@ TEST(TurnTakingRulesTest, PeerOverBeforeTheWindowHasStartedDoesNotCancelIt)
     T.Sent(true);
     PeerMessage(T, 0, true);
 
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
     EXPECT_FALSE(T.MayTransmit());
 }
 
@@ -92,10 +92,10 @@ TEST(TurnTakingRulesTest, PeerGoingOnDuringTheGuardKeepsUsHoldingAfterTheGuardEn
     PeerMessage(T, 0, true);
     PeerMessage(T, 5, false);
 
-    EXPECT_TRUE(T.Advance(10)); // guard over, still holding
+    T.Advance(10); // guard over, still holding
     EXPECT_FALSE(T.MayTransmit());
 
-    EXPECT_TRUE(T.Advance(5 + 125)); // quiet since its last frame
+    T.Advance(5 + 125); // quiet since its last frame
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -104,13 +104,13 @@ TEST(TurnTakingRulesTest, GuardLongerThanAStreamSlotStillHoldsUsAfterThePeerGoes
     TurnTaking T {Config(200)};
     PeerMessage(T, 0, true, true); // slot until 50, guard until 200
 
-    EXPECT_TRUE(T.Advance(50)); // the stream resumes: holding and guarding at once
+    T.Advance(50); // the stream resumes: holding and guarding at once
     EXPECT_FALSE(T.MayTransmit());
 
-    EXPECT_TRUE(T.Advance(130)); // no longer holding (quiet), still guarding
+    T.Advance(130); // no longer holding (quiet), still guarding
     EXPECT_FALSE(T.MayTransmit());
 
-    EXPECT_TRUE(T.Advance(200));
+    T.Advance(200);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -120,9 +120,9 @@ TEST(TurnTakingRulesTest, BulkOverFreesUsForHalfAListenMsAndThenHolds)
     PeerMessage(T, 0, true, true);
     EXPECT_TRUE(T.MayTransmit());
 
-    EXPECT_TRUE(T.Advance(49));
+    T.Advance(49);
     EXPECT_TRUE(T.MayTransmit());
-    EXPECT_TRUE(T.Advance(50));
+    T.Advance(50);
     EXPECT_FALSE(T.MayTransmit());
 }
 
@@ -132,7 +132,7 @@ TEST(TurnTakingRulesTest, SlotThatEndsAfterThePeerWentQuietGoesThroughHoldingToF
     PeerMessage(T, 0, true, true);
 
     // Slot -> Holding at 130, which is already quiet -> Free
-    EXPECT_TRUE(T.Advance(130));
+    T.Advance(130);
     EXPECT_TRUE(T.MayTransmit());
 
     // Free, not given up: the next message without an over holds us again
@@ -146,7 +146,7 @@ TEST(TurnTakingRulesTest, QuietIsCheckedBeforeGivingUp)
     PeerMessage(T, 0, false);
 
     // Both quiet (250 >= 125) and held too long (250 >= 200): quiet wins, so not given up
-    EXPECT_TRUE(T.Advance(250));
+    T.Advance(250);
     EXPECT_TRUE(T.MayTransmit());
 
     PeerMessage(T, 260, false);
@@ -160,7 +160,7 @@ TEST(TurnTakingRulesTest, MoreFromThePeerWhileHoldingDoesNotRestartTheHold)
     PeerMessage(T, 150, false);
 
     // Held since 0, not 150: given up at 200, while the peer is not yet quiet
-    EXPECT_TRUE(T.Advance(200));
+    T.Advance(200);
     EXPECT_TRUE(T.MayTransmit());
 }
 
@@ -168,9 +168,9 @@ TEST(TurnTakingRulesTest, AfterGivingUpOnlyAnOverMakesUsHoldAgain)
 {
     TurnTaking T {Config()};
     PeerMessage(T, 0, false);
-    EXPECT_TRUE(T.Advance(10));
+    T.Advance(10);
     PeerMessage(T, 100, false);
-    EXPECT_TRUE(T.Advance(200)); // given up
+    T.Advance(200); // given up
     ASSERT_TRUE(T.MayTransmit());
 
     PeerMessage(T, 210, false);
@@ -209,7 +209,7 @@ TEST(TurnTakingRulesTest, ZeroListenEveryMsMarksNothingAndNeverWaits)
 
     T.Sent(true);
     PeerMessage(T, 0, false);
-    EXPECT_TRUE(T.Advance(0));
+    T.Advance(0);
     EXPECT_TRUE(T.MayTransmit());
 }
 } // namespace ra::turtleford

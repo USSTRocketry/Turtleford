@@ -70,8 +70,10 @@ struct RetryOwed;
 struct Answered;
 /** @brief The nodes of the machine. Idle first: a new ChannelRequest starts there. */
 using Node = std::variant<Idle, OnItsWay, RetryOwed, Answered>;
-/** @brief What a node's On() returns: the node to move to, or nothing to stay. */
-using Next = std::optional<Node>;
+/** @brief What the On() handlers of this machine return: nothing to stay, or the node named to move to. */
+using ToAnswered = bricks::StateMachine::To<Node, Answered>;
+using ToOnItsWay = bricks::StateMachine::To<Node, OnItsWay>;
+using ToRetryOwedOrIdle = bricks::StateMachine::To<Node, RetryOwed, Idle>;
 
 /** @brief No request, or the last one is finished. Handles no event. */
 struct Idle
@@ -84,21 +86,21 @@ struct OnItsWay
     Ticket Id; ///< Its ARQ ticket.
 
     /** @brief Acked or given up on: wait for the link to settle. */
-    Next On(const Answer& E, Context& C);
+    ToAnswered On(const Answer& E, Context& C);
 };
 
 /** @brief A retry is due and the ARQ has not taken it yet (its queue was full). */
 struct RetryOwed
 {
     /** @brief The ARQ took it: on its way again. */
-    Next On(const Accepted& E, Context& C);
+    ToOnItsWay On(const Accepted& E, Context& C);
 };
 
 /** @brief The peer answered (or was given up on); the next settle is the outcome. */
 struct Answered
 {
     /** @brief Settled elsewhere with a retry left: RetryOwed, using up one retry. Otherwise Idle. */
-    Next On(const Settled& E, Context& C);
+    ToRetryOwedOrIdle On(const Settled& E, Context& C);
 };
 } // namespace request
 

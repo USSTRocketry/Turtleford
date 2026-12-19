@@ -6,6 +6,9 @@
 
 #include "Transport/TurnTaking.h"
 
+#include <cstddef>
+#include <variant>
+
 #include "Clock.h"
 #include "Config.h"
 
@@ -17,20 +20,20 @@ namespace turn
 // Talk: our own side
 // ---------------------------------------------------------------------------
 
-talk::Next talk::WindowPending::On(const Tick& E, Context& C)
+talk::ToListening talk::WindowPending::On(const Tick& E, Context& C)
 {
     // The HAL blocked until the frame was off the air, so the window counts from now. Some more
     // at random, so two talkers do not keep colliding.
     return Listening {.UntilMs = E.NowMs + C.Rng.Jittered(C.Config.ListenMs, config::lora::ListenJitterDivisor)};
 }
 
-talk::Next talk::Listening::On(const Tick& E, Context&)
+talk::ToFree talk::Listening::On(const Tick& E, Context&)
 {
     if (TimeReached(E.NowMs, UntilMs)) { return Free {}; }
     return std::nullopt;
 }
 
-talk::Next talk::Listening::On(const PeerOver&, Context&)
+talk::ToFree talk::Listening::On(const PeerOver&, Context&)
 {
     // It has said what it had to say and listens now: our turn
     return Free {};
@@ -40,7 +43,7 @@ talk::Next talk::Listening::On(const PeerOver&, Context&)
 // Guard
 // ---------------------------------------------------------------------------
 
-guard::Next guard::Guarding::On(const Tick& E, Context&)
+guard::ToClear guard::Guarding::On(const Tick& E, Context&)
 {
     if (TimeReached(E.NowMs, ReadyMs)) { return Clear {}; }
     return std::nullopt;
@@ -50,24 +53,24 @@ guard::Next guard::Guarding::On(const Tick& E, Context&)
 // Peer
 // ---------------------------------------------------------------------------
 
-peer::Next peer::Free::On(const PeerMore& E, Context&)
+peer::ToHolding peer::Free::On(const PeerMore& E, Context&)
 {
     return Holding {.SinceMs = E.NowMs};
 }
 
-peer::Next peer::Slot::On(const Tick& E, Context&)
+peer::ToHolding peer::Slot::On(const Tick& E, Context&)
 {
     // A slot in the middle of a stream is short: the stream carries on after it
     if (TimeReached(E.NowMs, ResumeMs)) { return Holding {.SinceMs = E.NowMs}; }
     return std::nullopt;
 }
 
-peer::Next peer::Slot::On(const PeerMore& E, Context&)
+peer::ToHolding peer::Slot::On(const PeerMore& E, Context&)
 {
     return Holding {.SinceMs = E.NowMs};
 }
 
-peer::Next peer::Holding::On(const Tick& E, Context& C)
+peer::ToFreeOrGaveUp peer::Holding::On(const Tick& E, Context& C)
 {
     // It went quiet without saying over (or its over got lost)
     if (Elapsed(E.NowMs, C.LastHeardMs) >= C.Config.QuietMs) { return Free {}; }
@@ -85,18 +88,33 @@ peer::Next peer::Holding::On(const Tick& E, Context& C)
 
 TurnTaking::TurnTaking(const TurnTakingConfig& Config) : m_Ctx(Config) {}
 
-bool TurnTaking::Advance(uint32_t NowMs)
+namespace
 {
-    if (!Enabled()) { return true; }
-
-    // Settle: a node reached through a deadline checks its own deadlines at the same time, so
-    // Slot -> Holding -> Free happens in one call when the peer has been quiet all along
+/**
+ * @brief Hand Tick to Machine until a node stays.
+ *
+ * A Tick says what time it is, which is as true for the node it leads to, so a node reached
+ * through a deadline checks its own deadlines at once: Slot -> Holding -> Free in one call when the
+ * peer has been quiet all along. At most one Dispatch() per node type, so a cycle among the Tick
+ * handlers cannot loop for ever.
+ */
+template <typename M>
+void CatchUp(M& Machine, const turn::Tick& E, turn::Context& C)
+{
     using bricks::StateMachine::Outcome;
+    constexpr size_t MaxSteps = std::variant_size_v<typename M::Node>;
+    for (size_t Step = 0; Step < MaxSteps && Machine.Dispatch(E, C) == Outcome::Moved; ++Step) {}
+}
+} // namespace
+
+void TurnTaking::Advance(uint32_t NowMs)
+{
+    if (!Enabled()) { return; }
+
     const turn::Tick E {NowMs};
-    const bool TalkSettled  = m_Talk.Settle(E, m_Ctx) != Outcome::Unsettled;
-    const bool GuardSettled = m_Guard.Settle(E, m_Ctx) != Outcome::Unsettled;
-    const bool PeerSettled  = m_Peer.Settle(E, m_Ctx) != Outcome::Unsettled;
-    return TalkSettled && GuardSettled && PeerSettled;
+    CatchUp(m_Talk, E, m_Ctx);
+    CatchUp(m_Guard, E, m_Ctx);
+    CatchUp(m_Peer, E, m_Ctx);
 }
 
 bool TurnTaking::MayTransmit() const

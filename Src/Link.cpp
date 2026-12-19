@@ -20,7 +20,7 @@ namespace
  * @param C  The link context. Records the channel as settled and asks for a probe to be sent.
  * @return Stable, the node to move to.
  */
-Node Found(Context& C)
+Stable Found(Context& C)
 {
     C.Extra              = NoChannel;
     C.Out.ChannelSettled = true;
@@ -38,7 +38,7 @@ uint32_t Context::DwellMs() const
     return Config.ChannelMaster ? Config.SearchDwellMs : Config.SearchDwellMs * MaxCandidates;
 }
 
-Node SearchFrom(uint32_t NowMs, const Context& C)
+ToStableOrSearching SearchFrom(uint32_t NowMs, const Context& C)
 {
     Searching S {};
     const auto Add = [&](ChannelNumber Channel)
@@ -69,14 +69,14 @@ Node SearchFrom(uint32_t NowMs, const Context& C)
 // Stable
 // ---------------------------------------------------------------------------
 
-Next Stable::On(const SwitchTo& E, Context& C)
+ToSwitchPending Stable::On(const SwitchTo& E, Context& C)
 {
     // Already there: nothing to do
     if (E.Channel == C.Channel()) { return std::nullopt; }
     return SwitchPending {.Target = E.Channel};
 }
 
-Next Stable::On(const Lost& E, Context& C)
+ToStableOrSearching Stable::On(const Lost& E, Context& C)
 {
     return SearchFrom(E.NowMs, C);
 }
@@ -85,7 +85,7 @@ Next Stable::On(const Lost& E, Context& C)
 // SwitchPending
 // ---------------------------------------------------------------------------
 
-Next SwitchPending::On(const Check& E, Context& C)
+ToConfirming SwitchPending::On(const Check& E, Context& C)
 {
     if (!E.CanRetune) { return std::nullopt; }
 
@@ -99,17 +99,17 @@ Next SwitchPending::On(const Check& E, Context& C)
 // Confirming
 // ---------------------------------------------------------------------------
 
-Next Confirming::On(const SwitchTo& E, Context&)
+ToSwitchPending Confirming::On(const SwitchTo& E, Context&)
 {
     return SwitchPending {.Target = E.Channel};
 }
 
-Next Confirming::On(const Heard&, Context& C)
+ToStable Confirming::On(const Heard&, Context& C)
 {
     return Found(C);
 }
 
-Next Confirming::On(const Check& E, Context& C)
+ToStableOrSearching Confirming::On(const Check& E, Context& C)
 {
     if (Elapsed(E.NowMs, SinceMs) >= C.Config.ConfirmTimeoutMs) { return SearchFrom(E.NowMs, C); }
     return std::nullopt;
@@ -119,26 +119,25 @@ Next Confirming::On(const Check& E, Context& C)
 // Searching
 // ---------------------------------------------------------------------------
 
-Next Searching::On(const SwitchTo& E, Context&)
+ToSwitchPending Searching::On(const SwitchTo& E, Context&)
 {
     return SwitchPending {.Target = E.Channel};
 }
 
-Next Searching::On(const Heard&, Context& C)
+ToStable Searching::On(const Heard&, Context& C)
 {
     return Found(C);
 }
 
-Next Searching::On(const Check& E, Context& C)
+void Searching::On(const Check& E, Context& C)
 {
-    if (!E.CanRetune || Elapsed(E.NowMs, SinceMs) < C.DwellMs()) { return std::nullopt; }
+    if (!E.CanRetune || Elapsed(E.NowMs, SinceMs) < C.DwellMs()) { return; }
 
     // On to the next candidate; still searching
     Index   = static_cast<uint8_t>((Index + 1) % Count);
     SinceMs = E.NowMs;
     C.Transport->SetChannel(Candidates[Index]);
     C.Out.Probe = true;
-    return std::nullopt;
 }
 } // namespace link
 
